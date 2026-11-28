@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grounded-docs"
+version = "0.1.0"
+description = "Ask questions over your own documents and get answers with citations."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "Md Danish"}]
+dependencies = []
+
+[project.optional-dependencies]
+pdf = ["pypdf>=4"]
+serve = ["fastapi>=0.110", "uvicorn[standard]>=0.29"]
+dev = ["pytest>=8", "pypdf>=4", "fastapi>=0.110", "uvicorn[standard]>=0.29", "httpx>=0.27"]
+
+[project.scripts]
+gdocs = "grounded_docs.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
