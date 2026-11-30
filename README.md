@@ -50,14 +50,14 @@ In both modes, `validate_citations` checks every `[n]` in the answer against the
 ## Features
 
 - **Paragraph-aware chunking** — 220-word chunks with 40-word overlap by default; paragraphs are kept whole where possible, oversized paragraphs are hard-split by word count (`chunking.py`).
-- **Zero-dependency retrieval** — a hand-written TF-IDF embedder (sorted vocabulary, smoothed IDF, `1 + log(tf)` weighting, L2-normalised vectors) and cosine similarity (`embeddings.py`).
+- **Zero-dependency retrieval** — a hand-written TF-IDF embedder (stopword-filtered tokens, sorted vocabulary, smoothed IDF, `1 + log(tf)` weighting, L2-normalised vectors) and cosine similarity (`embeddings.py`).
 - **Swappable embedder** — the `Embedder` protocol (`fit` / `embed` / `dims`) is the single seam for a dense-embedding backend later.
 - **SQLite store** — `documents` and `chunks` tables with foreign-key cascade; vectors stored as JSON (`store.py`).
 - **Cited answers** — numbered passages, `[n]` citations, and a structured Sources block (`answer.py`).
 - **Citation validation** — range-checks each citation against the retrieved passage count.
 - **Provider-agnostic LLM mode** — plain `urllib` call to an OpenAI-compatible `/chat/completions` endpoint; no vendor SDK.
 - **Two interfaces** — a `gdocs` CLI and an optional FastAPI service.
-- **Tested and CI'd** — 21 pytest tests, GitHub Actions matrix on Python 3.10, 3.11 and 3.12.
+- **Tested and CI'd** — 23 pytest tests, GitHub Actions matrix on Python 3.10, 3.11 and 3.12.
 
 ---
 
@@ -75,7 +75,7 @@ flowchart LR
 
     subgraph Ask
         Q["Question"] --> F["embeddings.py<br/>embed query"]
-        F --> G["retrieve.py<br/>cosine vs every chunk,<br/>top-k, score > 0"]
+        F --> G["retrieve.py<br/>cosine vs every chunk,<br/>top-k, score > min_score"]
         D --> G
         G --> H{"mode"}
         H -->|extractive| I["answer_extractive<br/>passages + [n]"]
@@ -94,7 +94,7 @@ Every box is one small module with one job. The CLI (`cli.py`) and the FastAPI a
 
 1. **Fit.** The embedder is fitted on all stored chunks to build the vocabulary and IDF weights.
 2. **Embed the query** into the same vector space.
-3. **Retrieve.** Cosine similarity against every stored chunk, sort descending, keep the top `k` (default 5), drop anything with score `0`.
+3. **Retrieve.** Cosine similarity against every stored chunk, sort descending, keep the top `k` (default 5), drop anything at or below `min_score` (default 0.05). Common stopwords ("is", "the", "what"...) are ignored when tokenising, so a generic question word cannot create a match.
 4. **Answer.**
    - *extractive:* each retrieved chunk is trimmed to about 400 characters and tagged `[i]`. If nothing was retrieved, it returns the fixed refusal line.
    - *llm:* the passages are numbered `[1]…[k]` in the prompt, and the system prompt tells the model to cite after each claim and to say exactly "I don't have enough information in the documents to answer that." when the passages do not contain the answer.
@@ -128,7 +128,7 @@ grounded-docs/
 │   ├── embeddings.py    # Embedder protocol, TfidfEmbedder, cosine
 │   ├── store.py         # SQLite documents + chunks store
 │   ├── ingest.py        # load .txt/.md/.pdf, walk directories
-│   ├── retrieve.py      # cosine ranking, top-k, score > 0
+│   ├── retrieve.py      # cosine ranking, top-k, min_score filter
 │   ├── answer.py        # prompt, extractive + LLM answers, citation validation
 │   ├── cli.py           # gdocs ingest | ask | list | serve
 │   └── api.py           # FastAPI app factory (create_app)
@@ -231,12 +231,12 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
-21 tests cover:
+23 tests cover:
 
 - **Chunking** — empty input, size limits, overlap, no content lost, invalid arguments
 - **Embeddings** — tokenisation, unit-length vectors, similar texts score higher, unfitted-embedder error
 - **Store** — insert/read round trip, list and delete
-- **Retrieval** — relevant chunk ranks first, a query sharing no terms returns nothing
+- **Retrieval** — relevant chunk ranks first, a query sharing no terms returns nothing, stopword-only overlap ("What is photosynthesis?") returns nothing, `min_score` filters weak matches
 - **Answers** — **out-of-range citation is flagged**, prompt numbers passages, extractive output cites every passage, no hits gives the refusal line
 - **API** — ingest, ask and documents through FastAPI's test client
 
@@ -249,7 +249,7 @@ GitHub Actions (`.github/workflows/ci.yml`) installs `.[dev]` and runs `pytest -
 | Decision | Reasoning | Trade-off |
 |----------|-----------|-----------|
 | **Grounding over generation** — citations, refusal text and validation are core features | The point is trust, not fluency | Answers are plainer than a free-form LLM response |
-| **TF-IDF before dense embeddings** | Zero dependencies, deterministic, strong for keyword-heavy questions, exact tests | Misses paraphrases and synonyms |
+| **TF-IDF before dense embeddings** | Zero dependencies, deterministic, strong for keyword-heavy questions, exact tests | Misses paraphrases and synonyms; stopword list is a small hand-written English list |
 | **`Embedder` protocol** | Dense backend plugs in without touching retrieval, store or API | One more abstraction for a single implementation |
 | **Extractive mode as default** | The most grounded answer is the document's own words; works offline | Reads like stitched excerpts, not a synthesised answer |
 | **Provider-agnostic LLM call over plain `urllib`** | No SDK lock-in; any OpenAI-compatible endpoint | No retries, streaming or fallback providers |
@@ -265,7 +265,7 @@ More detail in [`docs/architecture.md`](docs/architecture.md).
 
 Current limitations, stated plainly:
 
-- **Extractive mode does not refuse on weak matches.** It returns any chunk with a cosine score above 0, so an off-topic question can still return loosely related passages with low scores. The explicit refusal line is produced only when no chunk scores above 0, or by the model in `llm` mode when the prompt's rule is followed. A minimum-score threshold is the obvious fix.
+- **The refusal is a heuristic, not a guarantee.** Extractive mode refuses (with the fixed line) when no chunk clears the retrieval filter: stopwords are ignored and a chunk needs a cosine score above `min_score` (0.05). A question that shares a real topical word with a document will still return that passage, even if it does not truly answer the question. In `llm` mode the refusal depends on the model following the prompt.
 - **Citation validation checks range only.** It catches a citation to a passage that does not exist. It does not verify that the cited passage actually supports the claim.
 - **Lexical retrieval only.** TF-IDF misses paraphrases ("car" vs "automobile").
 - **Whole-index refit.** The vocabulary and every vector are rebuilt after ingest (CLI `ask` also refits), so cost grows with corpus size.
@@ -277,11 +277,10 @@ Current limitations, stated plainly:
 Roadmap (next steps, not built):
 
 1. **Evaluation set** — 30 to 50 questions with expected source and answer, measuring retrieval hit rate, citation precision and refusal correctness.
-2. **Minimum-score threshold** so extractive mode refuses weak matches.
-3. **Dense-embedding backend** behind the existing `Embedder` protocol.
-4. **Incremental indexing** with document versioning and de-duplication.
-5. **Dockerfile** for one-command deployment.
-6. **LLM hardening** — retries, response caching, fallback provider, spend limits.
+2. **Dense-embedding backend** behind the existing `Embedder` protocol.
+3. **Incremental indexing** with document versioning and de-duplication.
+4. **Dockerfile** for one-command deployment.
+5. **LLM hardening** — retries, response caching, fallback provider, spend limits.
 
 ---
 
