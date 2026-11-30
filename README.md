@@ -63,27 +63,45 @@ In both modes, `validate_citations` checks every `[n]` in the answer against the
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    subgraph Ingest
-        A[".txt / .md / .pdf files"] --> B["ingest.py<br/>load text"]
-        B --> C["chunking.py<br/>220 words, 40 overlap"]
-        C --> D[("store.py<br/>SQLite: documents + chunks")]
-        D --> E["embeddings.py<br/>fit TF-IDF on corpus,<br/>re-embed all chunks"]
-        E --> D
-    end
-
-    subgraph Ask
-        Q["Question"] --> F["embeddings.py<br/>embed query"]
-        F --> G["retrieve.py<br/>cosine vs every chunk,<br/>top-k, score > min_score"]
-        D --> G
-        G --> H{"mode"}
-        H -->|extractive| I["answer_extractive<br/>passages + [n]"]
-        H -->|llm| J["answer_llm<br/>OpenAI-compatible endpoint,<br/>temperature 0"]
-        I --> K["validate_citations<br/>range-check [n]"]
-        J --> K
-        K --> L["Answer + Sources block<br/>+ warnings"]
-    end
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                  INTERFACES  (thin wrappers)                        │
+│  gdocs CLI (cli.py)               FastAPI app (api.py)              │
+│  ingest | ask | list | serve      /documents  /ingest  /ask         │
+└─────────────────────────────────────────────────────────────────────┘
+                                   |
+                                   v
+┌─────────────────────────────────────────────────────────────────────┐
+│                       INGEST PIPELINE                               │
+│                                                                     │
+│  .txt/.md/.pdf -> ingest.py -> chunking.py -> store.py              │
+│                   load text     220 words,     SQLite:              │
+│                   (pypdf for    40 overlap,    documents +          │
+│                   PDF)          by paragraph   chunks               │
+│                                                    |                │
+│                                                    v                │
+│  embeddings.py: fit TF-IDF on the whole corpus, re-embed every      │
+│  chunk, save vectors as JSON in the chunks table                    │
+└─────────────────────────────────────────────────────────────────────┘
+                                   |
+                                   v
+┌─────────────────────────────────────────────────────────────────────┐
+│                        ASK PIPELINE                                 │
+│                                                                     │
+│  question -> embeddings.py -> retrieve.py -> answer.py              │
+│              embed query       cosine vs all   mode?                │
+│              (stopwords        chunks, top-k,  |- extractive:       │
+│              ignored)          score > 0.05    |    passages + [n]  │
+│                                                '- llm: OpenAI-      │
+│                                                     compatible API, │
+│                                                     temperature 0   │
+│                                  |                                  │
+│                                  v                                  │
+│  validate_citations: each [n] must be within 1..passages sent       │
+│                                  |                                  │
+│                                  v                                  │
+│  Answer + Sources (n, title, file, chunk, score) + warnings         │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
 Every box is one small module with one job. The CLI (`cli.py`) and the FastAPI app (`api.py`) are thin wrappers over the same functions.
