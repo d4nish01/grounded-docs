@@ -35,3 +35,18 @@ def test_unrelated_query_returns_nothing(tmp_path):
     hits = retrieve("zzz qqq nonexistentterm", store, emb, k=2)
     assert hits == []
     store.close()
+
+
+def test_generic_question_words_do_not_create_matches(tmp_path):
+    store, emb = _store(tmp_path)
+    # "what is" shares only stopwords with the python chunk ("is"); no topical overlap
+    hits = retrieve("What is photosynthesis?", store, emb, k=2)
+    assert hits == []
+    store.close()
+
+
+def test_min_score_filters_weak_matches(tmp_path):
+    store, emb = _store(tmp_path)
+    assert retrieve("programming", store, emb, k=2, min_score=0.99) == []
+    assert retrieve("programming", store, emb, k=2)
+    store.close()

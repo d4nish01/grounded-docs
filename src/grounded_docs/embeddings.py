@@ -16,6 +16,14 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 Vector = list[float]
 
+# Very common English words carry no topical signal. Without this filter a
+# question like "What is X?" matches any chunk containing "is" or "the".
+STOPWORDS = frozenset(
+    "a an the is are was were be been of in on at to for and or but with by as "
+    "it its this that these those what which who how does do did can could "
+    "should would will from into than then there their about".split()
+)
+
 
 class Embedder(Protocol):
     def fit(self, corpus: Iterable[str]) -> None: ...
@@ -25,7 +33,7 @@ class Embedder(Protocol):
 
 
 def tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall(text.lower())
+    return [t for t in _TOKEN_RE.findall(text.lower()) if t not in STOPWORDS]
 
 
 class TfidfEmbedder:
