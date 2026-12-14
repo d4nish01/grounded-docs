@@ -47,7 +47,12 @@ class DocumentStore:
         self.conn.close()
 
     def add_document(self, source: str, title: str, chunks: list[tuple[int, str, list[float]]]) -> int:
-        """Insert one document and its (chunk_index, text, vector) rows."""
+        """Insert one document and its (chunk_index, text, vector) rows.
+
+        Re-ingesting a source replaces its earlier rows, so a file that is
+        ingested twice is stored once and its chunks are never duplicated.
+        """
+        self.conn.execute("DELETE FROM documents WHERE source = ?", (source,))
         cur = self.conn.execute(
             "INSERT INTO documents (source, title, ingested_at) VALUES (?, ?, ?)",
             (source, title, time.time()),
