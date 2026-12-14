@@ -23,3 +23,15 @@ def test_list_and_delete(tmp_path):
     assert store.all_chunks() == []
     assert store.delete_document(999) is False
     store.close()
+
+
+def test_reingesting_a_source_replaces_it(tmp_path):
+    store = DocumentStore(tmp_path / "t.db")
+    store.add_document("notes.md", "notes", [(0, "first version", [1.0])])
+    store.add_document("notes.md", "notes", [(0, "second version", [0.0, 1.0]),
+                                             (1, "second chunk", [1.0, 0.0])])
+    docs = store.list_documents()
+    assert len(docs) == 1
+    assert docs[0]["chunks"] == 2
+    assert [c.text for c in store.all_chunks()] == ["second version", "second chunk"]
+    store.close()
