@@ -52,12 +52,12 @@ In both modes, `validate_citations` checks every `[n]` in the answer against the
 - **Paragraph-aware chunking** — 220-word chunks with 40-word overlap by default; paragraphs are kept whole where possible, oversized paragraphs are hard-split by word count (`chunking.py`).
 - **Zero-dependency retrieval** — a hand-written TF-IDF embedder (stopword-filtered tokens, sorted vocabulary, smoothed IDF, `1 + log(tf)` weighting, L2-normalised vectors) and cosine similarity (`embeddings.py`).
 - **Swappable embedder** — the `Embedder` protocol (`fit` / `embed` / `dims`) is the single seam for a dense-embedding backend later.
-- **SQLite store** — `documents` and `chunks` tables with foreign-key cascade; vectors stored as JSON (`store.py`).
+- **SQLite store** — `documents` and `chunks` tables with foreign-key cascade; vectors stored as JSON (`store.py`). Re-ingesting a source replaces its earlier rows, so the same file is never stored twice.
 - **Cited answers** — numbered passages, `[n]` citations, and a structured Sources block (`answer.py`).
 - **Citation validation** — range-checks each citation against the retrieved passage count.
 - **Provider-agnostic LLM mode** — plain `urllib` call to an OpenAI-compatible `/chat/completions` endpoint; no vendor SDK.
 - **Two interfaces** — a `gdocs` CLI and an optional FastAPI service.
-- **Tested and CI'd** — 23 pytest tests, GitHub Actions matrix on Python 3.10, 3.11 and 3.12.
+- **Tested and CI'd** — 24 pytest tests, GitHub Actions matrix on Python 3.10, 3.11 and 3.12.
 
 ---
 
@@ -249,11 +249,11 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
-23 tests cover:
+24 tests cover:
 
 - **Chunking** — empty input, size limits, overlap, no content lost, invalid arguments
 - **Embeddings** — tokenisation, unit-length vectors, similar texts score higher, unfitted-embedder error
-- **Store** — insert/read round trip, list and delete
+- **Store** — insert/read round trip, list and delete, re-ingesting a source replaces it instead of duplicating it
 - **Retrieval** — relevant chunk ranks first, a query sharing no terms returns nothing, stopword-only overlap ("What is photosynthesis?") returns nothing, `min_score` filters weak matches
 - **Answers** — **out-of-range citation is flagged**, prompt numbers passages, extractive output cites every passage, no hits gives the refusal line
 - **API** — ingest, ask and documents through FastAPI's test client
@@ -287,7 +287,6 @@ Current limitations, stated plainly:
 - **Citation validation checks range only.** It catches a citation to a passage that does not exist. It does not verify that the cited passage actually supports the claim.
 - **Lexical retrieval only.** TF-IDF misses paraphrases ("car" vs "automobile").
 - **Whole-index refit.** The vocabulary and every vector are rebuilt after ingest (CLI `ask` also refits), so cost grows with corpus size.
-- **No duplicate handling.** Ingesting the same file twice stores it twice.
 - **No evaluation set yet.** Behaviour is verified by unit tests, not by a labelled question set.
 - **LLM mode is minimal.** One endpoint, no retries, caching, fallback provider or spend limit.
 - **`POST /ingest` reads a path on the server's filesystem** and has no authentication; run it locally only.
